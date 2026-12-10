@@ -8,6 +8,7 @@ import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {BaseCustomAccounting} from "uniswap-hooks/base/BaseCustomAccounting.sol";
 
+import {sd} from "@prb/math/SD59x18.sol";
 import {LMSRHook} from "src/hooks/LMSRHook.sol";
 import {ForgeTest} from "./utils/ForgeTest.sol";
 
@@ -100,6 +101,78 @@ contract LMSRHookTest is ForgeTest {
 
         assertGt(large, small, "a larger trade still returns more in absolute terms");
         assertLt(large * 1e18, small * 30e18, "but less per unit, which is what slippage is");
+    }
+
+    // --- the quote follows the curve ---------------------------------------
+
+    /**
+     * @dev A trade too small to move the price must clear at the price the curve publishes, on a pool that has been
+     * pushed away from parity. At parity the two exponentials in the closed form are equal and a swapped ratio cannot
+     * show, so this skews the pool first.
+     */
+    function test_aTinyTradeClearsAtTheSpotPriceOnASkewedPool() public {
+        swap(poolKey, true, -30e18, ZERO_BYTES);
+        uint256 spot = hook.spotPrice();
+        assertLt(spot, 1e18, "the pool now holds more currency0, so currency0 is cheaper");
+
+        uint256 tiny = 1e12;
+        uint256 outFor0 = hook.quoteGross(true, tiny);
+        assertApproxEqRel((outFor0 * 1e18) / tiny, spot, 0.001e18, "selling currency0 clears at the spot price");
+
+        uint256 outFor1 = hook.quoteGross(false, tiny);
+        assertApproxEqRel((outFor1 * 1e18) / tiny, (1e36) / spot, 0.001e18, "selling currency1 clears at the inverse");
+    }
+
+    function test_aQuoteKeepsTheInvariantOnASkewedPool() public {
+        swap(poolKey, true, -30e18, ZERO_BYTES);
+        (uint256 reserve0, uint256 reserve1) = hook.reserves();
+
+        uint256 amountIn = 10e18;
+        uint256 amountOut = hook.quoteGross(true, amountIn);
+
+        int256 before = _invariant(reserve0, reserve1);
+        int256 afterTrade = _invariant(reserve0 + amountIn, reserve1 - amountOut);
+        assertApproxEqRel(uint256(afterTrade), uint256(before), 1e11, "the gross quote moves along the curve");
+    }
+
+    /// @dev The exact-output path inverts the same closed form, so on a skewed pool it must ask for what exact input returns.
+    function test_exactOutputAsksForTheInputThatExactInputWouldTake() public {
+        swap(poolKey, true, -30e18, ZERO_BYTES);
+        IERC20 token0 = IERC20(Currency.unwrap(currency0));
+        IERC20 token1 = IERC20(Currency.unwrap(currency1));
+
+        uint256 snap = vm.snapshotState();
+        uint256 paidIn = 5e18;
+        uint256 got0 = token1.balanceOf(address(this));
+        swap(poolKey, true, -int256(paidIn), ZERO_BYTES);
+        uint256 received = token1.balanceOf(address(this)) - got0;
+        assertTrue(vm.revertToState(snap));
+
+        uint256 spent0 = token0.balanceOf(address(this));
+        swap(poolKey, true, int256(received), ZERO_BYTES);
+        uint256 asked = spent0 - token0.balanceOf(address(this));
+
+        assertApproxEqRel(asked, paidIn, 1e12, "buying exactly what 5 currency0 buys costs 5 currency0, to rounding");
+    }
+
+    /**
+     * @dev Pins a property of this curve, not a defect. The price depends on the reserve difference, not their ratio,
+     * so a deposit that scales a skewed pool up proportionally still moves the spot price. Share accounting is
+     * constant-product style and ignores that.
+     */
+    function test_aProportionalDepositOnASkewedPoolMovesTheSpotPrice() public {
+        swap(poolKey, true, -30e18, ZERO_BYTES);
+        uint256 before = hook.spotPrice();
+
+        (uint256 reserve0, uint256 reserve1) = hook.reserves();
+        _addLiquidity(reserve0, reserve1);
+
+        assertLt(hook.spotPrice(), before, "doubling both reserves pushed the cheap currency cheaper");
+    }
+
+    /// @dev exp(-r0/b) + exp(-r1/b) in wad, which a quote must leave unchanged.
+    function _invariant(uint256 r0, uint256 r1) private pure returns (int256) {
+        return sd(-int256((r0 * 1e18) / B)).exp().unwrap() + sd(-int256((r1 * 1e18) / B)).exp().unwrap();
     }
 
     // --- the bound ----------------------------------------------------------

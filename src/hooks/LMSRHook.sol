@@ -139,10 +139,10 @@ contract LMSRHook is ForgeCurveHook {
      * @dev Solved in closed form from the invariant. Writing `A = exp(-reserveIn / b)` and `B = exp(-reserveOut / b)`,
      * holding `A + B` constant across the trade gives
      *
-     *   amountOut = b * ln(1 + (B / A) * (1 - exp(-amountIn / b)))
+     *   amountOut = b * ln(1 + (A / B) * (1 - exp(-amountIn / b)))
      *
      * which is finite for every input, however large. That is the bound made concrete: no trade, at any size, can
-     * take more than `b * ln(1 + B / A)` out of this pool.
+     * take more than `b * ln(1 + A / B)` out of this pool.
      */
     function quoteGross(bool zeroForOne, uint256 amountIn) public view returns (uint256) {
         (uint256 reserve0, uint256 reserve1) = reserves();
@@ -155,9 +155,10 @@ contract LMSRHook is ForgeCurveHook {
         if (reserveIn == 0 || reserveOut == 0) revert NoReserves();
         if (amountIn == 0) return 0;
 
-        // B / A, which is exp((reserveIn - reserveOut) / b). Formed as one exponential rather than two, so a deep
-        // pool never has to evaluate exp of a large negative number and lose the answer to rounding.
-        SD59x18 ratio = _ratio(reserveIn, reserveOut).exp();
+        // A / B, which is exp((reserveOut - reserveIn) / b): small when the pool is already full of the input
+        // currency, so that currency is cheap. Formed as one exponential rather than two, so a deep pool never has to
+        // evaluate exp of a large negative number and lose the answer to rounding.
+        SD59x18 ratio = _ratio(reserveOut, reserveIn).exp();
 
         // 1 - exp(-amountIn / b), the share of the remaining depth this trade consumes. Always in (0, 1].
         SD59x18 consumed = sd(WAD).sub(_decay(amountIn));
@@ -212,7 +213,7 @@ contract LMSRHook is ForgeCurveHook {
     /**
      * @dev The input that yields exactly `amountOut`, inverting the closed form.
      *
-     *   amountIn = -b * ln(1 - (A / B) * (exp(amountOut / b) - 1))
+     *   amountIn = -b * ln(1 - (B / A) * (exp(amountOut / b) - 1))
      *
      * Rounded up by one wei, so an exact-output trade never rounds in the trader's favour against the reserves.
      */
@@ -225,7 +226,7 @@ contract LMSRHook is ForgeCurveHook {
         if (amountOut == 0) return 0;
         if (amountOut >= reserveOut) revert InsufficientReserves();
 
-        SD59x18 inverse = _ratio(reserveOut, reserveIn).exp();
+        SD59x18 inverse = _ratio(reserveIn, reserveOut).exp();
         SD59x18 grown = _ratio(amountOut, 0).exp().sub(sd(WAD));
         SD59x18 remaining = sd(WAD).sub(inverse.mul(grown));
         // A non-positive remainder means the curve cannot reach that output at any input.
