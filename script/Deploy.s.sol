@@ -30,31 +30,40 @@ import {LMSRHook} from "src/hooks/LMSRHook.sol";
  * Salt mining is a view loop that never reaches the chain, but it does consume script gas; some chains need
  * `--gas-limit 30000000000` or it fails with `EvmError: OutOfGas` inside the miner.
  *
- * Requires `PRIVATE_KEY` in the environment (or `--account` / `--ledger`). Re-running is safe: a hook already
+ * Requires `PRIVATE_KEY` in the environment (or `--account` / `--ledger`) and the pool's terms: `LMSR_B`,
+ * `LMSR_SWAP_FEE_BPS`, `LMSR_SHARE_NAME` and `LMSR_SHARE_SYMBOL` (see {termsFromEnv}). Re-running is safe: a hook already
  * deployed at its mined address is reported and skipped rather than redeployed.
  */
 contract DeployLMSR is Script {
     uint160 internal constant FLAGS = uint160(Hooks.BEFORE_INITIALIZE_FLAG | Hooks.BEFORE_ADD_LIQUIDITY_FLAG | Hooks.BEFORE_REMOVE_LIQUIDITY_FLAG | Hooks.BEFORE_SWAP_FLAG | Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG);
 
-    /// @notice Set before deploying: this is part of what the pool is, and it cannot change afterwards.
-    uint256 public _b;
-
-    /// @notice Set before deploying: this is part of what the pool is, and it cannot change afterwards.
-    uint256 public _swapFeeBps;
-
-    /// @notice Set before deploying: this is part of what the pool is, and it cannot change afterwards.
-    string public name_;
-
-    /// @notice Set before deploying: this is part of what the pool is, and it cannot change afterwards.
-    string public symbol_;
-
+    /**
+     * @notice The pool's terms, read from the environment. They are part of the hook's constructor arguments, so they
+     * are part of its CREATE2 address and cannot change afterwards.
+     * @dev `LMSR_B` is the depth parameter in raw token units, the unit the reserves are counted in (`50000000000000000000` is
+     * 50 whole tokens of an 18-decimal token),
+     * `LMSR_SWAP_FEE_BPS` is the fee in basis points and must be below 10000, `LMSR_SHARE_NAME` and
+     * `LMSR_SHARE_SYMBOL` name the ERC-20 share token liquidity providers receive.
+     */
+    function termsFromEnv()
+        public
+        view
+        returns (uint256 b, uint256 swapFeeBps, string memory shareName, string memory shareSymbol)
+    {
+        b = vm.envUint("LMSR_B");
+        swapFeeBps = vm.envUint("LMSR_SWAP_FEE_BPS");
+        shareName = vm.envString("LMSR_SHARE_NAME");
+        shareSymbol = vm.envString("LMSR_SHARE_SYMBOL");
+    }
 
     function run() external {
         IPoolManager manager = Chains.poolManager(block.chainid);
         require(address(manager) != address(0), "no Uniswap v4 PoolManager known for this chain");
 
+        (uint256 b, uint256 swapFeeBps, string memory shareName, string memory shareSymbol) = termsFromEnv();
+
         bytes memory creationCode = type(LMSRHook).creationCode;
-        bytes memory constructorArgs = abi.encode(manager, _b, _swapFeeBps, name_, symbol_);
+        bytes memory constructorArgs = abi.encode(manager, b, swapFeeBps, shareName, shareSymbol);
 
         (address predicted, bytes32 salt) =
             HookMiner.find(Chains.CREATE2_DEPLOYER, FLAGS, creationCode, constructorArgs);
@@ -69,7 +78,7 @@ contract DeployLMSR is Script {
         }
 
         vm.startBroadcast();
-        LMSRHook hook = new LMSRHook{salt: salt}(manager, _b, _swapFeeBps, name_, symbol_);
+        LMSRHook hook = new LMSRHook{salt: salt}(manager, b, swapFeeBps, shareName, shareSymbol);
         vm.stopBroadcast();
 
         require(address(hook) == predicted, "mined address did not match the deployment");
