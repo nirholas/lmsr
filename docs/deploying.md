@@ -14,9 +14,15 @@ This hook needs `0x2a88` in those bits, from claiming:
 
 ## Running it
 
+The pool's terms are constructor arguments, so they are part of the CREATE2 address. The script reads them from the environment: `LMSR_B` (depth, raw token units), `LMSR_SWAP_FEE_BPS` (below 10000), `LMSR_SHARE_NAME` and `LMSR_SHARE_SYMBOL`. A script run without them stops instead of deploying with zeros.
+
 ```bash
 export PRIVATE_KEY=0x...
 export RPC_URL=https://mainnet.base.org
+export LMSR_B=50000000000000000000
+export LMSR_SWAP_FEE_BPS=30
+export LMSR_SHARE_NAME="LMSR LP"
+export LMSR_SHARE_SYMBOL="LMSR-LP"
 
 # Dry run. Mines the salt, prints the address, sends nothing.
 forge script script/Deploy.s.sol --rpc-url $RPC_URL

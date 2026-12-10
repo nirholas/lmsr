@@ -1,12 +1,13 @@
 # lmsr
 
-> A pool whose worst case a provider can read before they deposit.
+> A Uniswap v4 hook that swaps constant-product maths for Hanson's logarithmic market scoring rule (LMSR) curve and publishes the pool's worst-case figure, b * ln(2), on-chain as maxLoss(). One pool per deployment, no owner. Unaudited.
 
 lmsr is an open-source repository by nirholas, part of the three.ws ecosystem.
 
 ## Docs
 
 - [README](https://github.com/nirholas/lmsr/blob/HEAD/README.md): install, usage and reference
+- [FAQ](https://github.com/nirholas/lmsr/blob/HEAD/README.md#faq)
 - [How it works](https://github.com/nirholas/lmsr/blob/HEAD/README.md#how-it-works)
 - [Prior art](https://github.com/nirholas/lmsr/blob/HEAD/README.md#prior-art)
 - [Where it does not help](https://github.com/nirholas/lmsr/blob/HEAD/README.md#where-it-does-not-help)
