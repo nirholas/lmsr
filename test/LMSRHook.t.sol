@@ -135,6 +135,21 @@ contract LMSRHookTest is ForgeTest {
         assertApproxEqRel(uint256(afterTrade), uint256(before), 1e11, "the gross quote moves along the curve");
     }
 
+    /**
+     * @dev Pins what `maxLoss()` does and does not say. `b * ln(2)` is the most a pool that starts at parity can give up
+     * of one currency. A pool already holding more of a currency can give up more of that currency, because the bound
+     * on a trade is `b * ln(1 + exp((reserveOut - reserveIn) / b))`.
+     */
+    function test_theBoundIsForAPoolThatStartsAtParity() public {
+        swap(poolKey, true, -30e18, ZERO_BYTES);
+        (uint256 reserve0, uint256 reserve1) = hook.reserves();
+        assertGt(reserve0, reserve1, "the pool now holds more currency0");
+
+        uint256 mostCurrency0Out = hook.quoteGross(false, 5_000e18);
+        assertGt(mostCurrency0Out, hook.maxLoss(), "so it can give up more currency0 than the parity figure");
+        assertLt(mostCurrency0Out, reserve0, "but never all of it");
+    }
+
     /// @dev The exact-output path inverts the same closed form, so on a skewed pool it must ask for what exact input returns.
     function test_exactOutputAsksForTheInputThatExactInputWouldTake() public {
         swap(poolKey, true, -30e18, ZERO_BYTES);
