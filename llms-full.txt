@@ -38,7 +38,7 @@ A constant-product provider's exposure has no upper bound. As the price moves, t
 
 Hanson's logarithmic market scoring rule was built for prediction markets: a market maker that will always quote, and whose total loss is bounded by a constant chosen when the market opens. The bound is the reason it is used. A bounded-loss maker must also be a bounded-*range* maker, so a pool on this curve stops quoting past a price.
 
-This pool holds the invariant `exp(-reserve0 / b) + exp(-reserve1 / b) = k`, which prices currency0 in currency1 at `exp((reserve1 - reserve0) / b)`. The parameter `b` is depth and it is also the bound: larger `b` is flatter near parity and a wider quoting range, smaller `b` is a tighter market that gives up sooner. For an exact-input trade the curve gives `amountOut = b * ln(1 + exp((reserveOut - reserveIn) / b) * (1 - exp(-amountIn / b)))`, finite for every input, and the exact-output path inverts the same formula. Both are covered by tests that check the quote against the spot price and the invariant on a pool that has been moved away from parity.
+This pool holds the invariant `exp(-reserve0 / b) + exp(-reserve1 / b) = k`, which prices currency0 in currency1 at `exp((reserve1 - reserve0) / b)`. The parameter `b` is depth and it is also the bound: larger `b` is flatter near parity and a wider quoting range, smaller `b` is a tighter market that gives up sooner. For an exact-input trade the curve gives `amountOut = b * ln(1 + exp((reserveOut - reserveIn) / b) * (1 - exp(-amountIn / b)))`, finite for every input, and the exact-output path inverts the same formula. The fixed-point maths resolves a quote to `b / 1e18` wei, so every trade concedes `8 * b / 1e18` wei (400 wei at `b = 50e18`) on each side to the pool: exact input is priced for that much less input and pays that much less out, exact output is priced for that much more output and charges that much more in. Rounding therefore never pays a trader, and selling an amount and buying it straight back always costs something, at any size up to the edge of the range. Both paths are covered by tests that check the quote against the spot price and the invariant on a pool that has been moved away from parity, and by a stateful invariant suite in `test/LMSRHook.invariant.t.sol`.
 
 ## Prior art
 
@@ -84,7 +84,7 @@ hook.addLiquidity(BaseCustomAccounting.AddLiquidityParams({
 }));
 ```
 
-The first deposit mints `sqrt(amount0 * amount1)` shares, of which 1000 are locked in the hook for good, and its two amounts set the starting price (`100e18` against `100e18` starts at one). Later deposits are trimmed to the reserve ratio and mint pro rata shares to `msg.sender`. Read it with `maxLoss()`, `spotPrice()` (wad, reverts `NoReserves()` on an empty side), `quoteGross(zeroForOne, amountIn)` (before the fee) and `reserves()`.
+The first deposit mints `sqrt(amount0 * amount1)` shares, of which 1000 are locked in the hook for good, and its two amounts set the starting price (`100e18` against `100e18` starts at one). Later deposits are trimmed to the reserve ratio, mint pro rata shares to `msg.sender` and pay their pro rata slice of each reserve rounded up, so a deposit never dilutes the shares already issued. Read it with `maxLoss()`, `spotPrice()` (wad, reverts `NoReserves()` on an empty side), `quoteGross(zeroForOne, amountIn)` (before the fee) and `reserves()`.
 
 ## What it reverts with
 

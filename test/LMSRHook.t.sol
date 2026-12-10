@@ -259,12 +259,79 @@ contract LMSRHookTest is ForgeTest {
         assertGt(paid, 1e18, "an exact output costs more than parity, because of the fee and the curve");
     }
 
+    /// @dev Sells `amount` of one currency exactly, buys exactly `amount` of it back, and returns the trader's net
+    /// change in the other currency. The trader ends flat in the first, so a positive result is money taken from the
+    /// providers by rounding alone.
+    function _roundTrip(bool sellCurrency0, uint256 amount) private returns (int256) {
+        IERC20 other = IERC20(Currency.unwrap(sellCurrency0 ? currency1 : currency0));
+        uint256 snap = vm.snapshotState();
+        uint256 before = other.balanceOf(address(this));
+        swap(poolKey, sellCurrency0, -int256(amount), ZERO_BYTES);
+        swap(poolKey, !sellCurrency0, int256(amount), ZERO_BYTES);
+        int256 net = int256(other.balanceOf(address(this))) - int256(before);
+        assertTrue(vm.revertToState(snap));
+        return net;
+    }
+
+    function test_aDustRoundTripNeverPaysTheTrader() public {
+        // The fixed-point maths resolves a quote to b / 1e18 wei, so a one-wei round-up on the exact-output side was
+        // not enough: selling 200 wei and buying it back returned 99 wei more than it cost.
+        assertLe(_roundTrip(false, 200), 0, "selling currency1 and buying it back paid the trader");
+        assertLe(_roundTrip(true, 200), 0, "selling currency0 and buying it back paid the trader");
+    }
+
+    function test_aRoundTripToTheEdgeOfTheRangeNeverPaysTheTrader() public {
+        // Near the edge of the range the exact-output side priced through exp of a large negative number, which the
+        // fixed-point library holds to a few units of 1e-18, so its relative error was 14%. Dumping 1950 currency1
+        // and buying exactly that back then cost about 1.19 currency0 less than the dump had paid, after both fees.
+        assertLe(_roundTrip(false, 1_950e18), 0, "a round trip of currency1 to the edge paid the trader");
+        assertLe(_roundTrip(true, 1_950e18), 0, "a round trip of currency0 to the edge paid the trader");
+    }
+
+    /// @dev The same property across sizes from dust to past the edge of the range, from a pool skewed either way
+    /// anywhere up to the edge.
+    function testFuzz_aRoundTripNeverPaysTheTrader(uint256 skew, bool skewWith0, uint256 amount, bool sellCurrency0)
+        public
+    {
+        skew = bound(skew, 0, 2_500e18);
+        if (skew > 0) {
+            try this.swapExternal(skewWith0, -int256(skew)) {} catch {}
+        }
+        amount = bound(amount, 1, 2_500e18);
+        try this.roundTripExternal(sellCurrency0, amount) returns (int256 net) {
+            assertLe(net, 0, "a round trip paid the trader");
+        } catch {}
+    }
+
+    /// @dev Exposed so the fuzz test can skip a size the curve refuses, rather than fail on it.
+    function roundTripExternal(bool sellCurrency0, uint256 amount) external returns (int256) {
+        return _roundTrip(sellCurrency0, amount);
+    }
+
     // --- liquidity ----------------------------------------------------------
 
     function test_liquidityIsFungibleAndProportional() public {
         uint256 before = hook.balanceOf(address(this));
         _addLiquidity(50e18, 50e18);
         assertGt(hook.balanceOf(address(this)), before, "a second deposit earns more shares");
+    }
+
+    function test_aDepositPaysAtLeastItsProRataSliceOfEachReserve() public {
+        // Shares are minted against the deposit, so the tokens charged for them must round up. On a skewed pool,
+        // rounding down let a deposit of 2 and 2 wei mint a share while paying less than its slice of either reserve
+        // (0 of currency1), diluting every existing provider.
+        swap(poolKey, true, -10e18, ZERO_BYTES);
+        (uint256 reserve0, uint256 reserve1) = hook.reserves();
+        uint256 supply = hook.totalSupply();
+        uint256 sharesBefore = hook.balanceOf(address(this));
+
+        _addLiquidity(2, 2);
+
+        uint256 minted = hook.balanceOf(address(this)) - sharesBefore;
+        (uint256 after0, uint256 after1) = hook.reserves();
+        assertEq(minted, 1, "the deposit is worth one share");
+        assertGe((after0 - reserve0) * supply, minted * reserve0, "paid less than its slice of currency0");
+        assertGe((after1 - reserve1) * supply, minted * reserve1, "paid less than its slice of currency1");
     }
 
     // --- invariants ---------------------------------------------------------
